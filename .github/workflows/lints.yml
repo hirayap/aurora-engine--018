@@ -1,0 +1,75 @@
+---
+on:
+  push:
+    branches:
+      - master
+      - develop
+  pull_request:
+
+name: Lints
+jobs:
+  rust:
+    name: Run ${{ matrix.command }}
+    runs-on: runs-on=${{ github.run_id }}/family=c6a.4xlarge/image=ubuntu24-full-x64/extras=s3-cache
+    container: rust:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        command: [ check-fmt, clippy, udeps ]
+    steps:
+      - name: Setup RunsOn
+        uses: runs-on/action@v2
+        with:
+          metrics: cpu,network,memory,disk,io
+      - name: Clone the repository
+        uses: actions/checkout@v6
+      - name: Install dependencies
+        run: scripts/ci-deps.sh
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: aurora-${{ matrix.command }}-check
+          cache-on-failure: "true"
+          cache-all-crates: "true"
+      - name: Install Rust toolchain and components
+        run: rustup toolchain add nightly
+      - name: Install cargo-make
+        run: cargo +stable make -V || cargo +stable install cargo-make
+      - name: Run ${{ matrix.command }}
+        run: cargo make ${{ matrix.command }}
+
+  contracts:
+    name: Contracts
+    runs-on: runs-on=${{ github.run_id }}/family=c6a.4xlarge/image=ubuntu24-full-x64/extras=s3-cache
+    container: rust:latest
+    steps:
+      - name: Setup RunsOn
+        uses: runs-on/action@v2
+        with:
+          metrics: cpu,network,memory,disk,io
+      - name: Clone the repository
+        uses: actions/checkout@v6
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Yarn
+        run: npm install -g yarn
+      - name: Enable Yarn Caching
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: |
+            etc/eth-contracts/yarn.lock
+            etc/tests/uniswap/yarn.lock
+      - name: Install cargo-make
+        run: cargo +stable make -V || cargo +stable install cargo-make
+      - name: Run yarn lint
+        run: cargo make check-contracts
+      - name: Check committed EvmErc20.bin
+        run: bash scripts/verify_evm_erc20.sh
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0

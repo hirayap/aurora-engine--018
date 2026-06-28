@@ -1,0 +1,116 @@
+---
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '0 8 * * 1-5'
+
+name: Scheduled checks
+jobs:
+  tests:
+    name: Run tests (${{ matrix.version }} neard)
+    runs-on: runs-on=${{ github.run_id }}/runner=rust-near-integration-special-64cpu-256gb
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [ mainnet, testnet ]
+    steps:
+      - name: Setup RunsOn
+        uses: runs-on/action@v2
+        with:
+          metrics: cpu,network,memory,disk,io
+      - name: Clone the repository
+        uses: actions/checkout@v6
+      - name: Install dependencies
+        run: scripts/ci-deps.sh
+      - name: Install Rust toolchain
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          cache: false
+          toolchain: stable
+          override: false
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{matrix.version}}
+          cache-on-failure: "true"
+          cache-all-crates: "true"
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Yarn
+        run: npm install -g yarn
+      - name: Enable Yarn Caching
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: |
+            etc/eth-contracts/yarn.lock
+            etc/tests/uniswap/yarn.lock
+      - name: Build actual neard-sandbox
+        run: scripts/build-neard-sandbox.sh ${{ matrix.version }}
+      - name: Install cargo-make
+        run: cargo +stable make -V || cargo +stable install cargo-make
+      - name: Run tests
+        run: cargo make test
+        env:
+          RUST_TEST_THREADS: 32 # decrease the number of the test threads to reduce the overall load on the VM and prevent the occasional failure of the tests.
+      - uses: 8398a7/action-slack@v3
+        if: failure()
+        with:
+          status: ${{ job.status }}
+          fields: repo,message,commit,author,action,eventName,job,took
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+  checks:
+    name: Run checks
+    runs-on: runs-on=${{ github.run_id }}/runner=rust-near-integration-special-32cpu-64gb
+    container: rust:latest
+    steps:
+      - name: Setup RunsOn
+        uses: runs-on/action@v2
+        with:
+          metrics: cpu,network,memory,disk,io
+      - name: Clone the repository
+        uses: actions/checkout@v6
+      - name: Install dependencies
+        run: scripts/ci-deps.sh
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-all-crates: "true"
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Yarn
+        run: npm install -g yarn
+      - name: Enable Yarn Caching
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+          cache-dependency-path: |
+            etc/eth-contracts/yarn.lock
+            etc/tests/uniswap/yarn.lock
+      - name: Install cargo-make
+        run: cargo +stable make -V || cargo +stable install cargo-make
+      - name: Install nightly rust toolchain
+        run: rustup toolchain add nightly
+      - name: Run checks
+        run: cargo make check
+      - name: Run build XCC router
+        run: cargo make build-xcc-router
+      - uses: 8398a7/action-slack@v3
+        if: failure()
+        with:
+          status: ${{ job.status }}
+          fields: repo,message,commit,author,action,eventName,job,took
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0

@@ -1,0 +1,39 @@
+[package]
+name = "engine-standalone-storage"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+description = "Aurora engine standalone storage library. Provides the storage backend used by the standalone engine."
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+publish.workspace = true
+autobenches = false
+
+[lib]
+crate-type = ["lib"]
+
+[dependencies]
+aurora-engine = { workspace = true, features = ["std"] }
+aurora-engine-modexp = { workspace = true, features = ["std"] }
+aurora-engine-precompiles = { workspace = true, features = ["std"] }
+aurora-engine-sdk = { workspace = true, features = ["std"] }
+aurora-engine-transactions = { workspace = true, features = ["std"] }
+aurora-engine-types = { workspace = true, features = ["std"] }
+hex = { workspace = true, features = ["std"] }
+rocksdb.workspace = true
+postgres.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+strum.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["snappy", "lz4", "zstd", "zlib"]
+snappy = ["rocksdb/snappy"]
+lz4 = ["rocksdb/lz4"]
+zstd = ["rocksdb/zstd"]
+zlib = ["rocksdb/zlib"]
+bzip2 = ["rocksdb/bzip2"]

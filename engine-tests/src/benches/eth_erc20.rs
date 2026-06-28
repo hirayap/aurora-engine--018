@@ -1,0 +1,102 @@
+use criterion::{BatchSize, BenchmarkId, Criterion};
+
+use crate::prelude::U256;
+use crate::utils::solidity::erc20::{ERC20, ERC20Constructor};
+use crate::utils::{
+    SUBMIT, address_from_secret_key, deploy_runner, parse_eth_gas, random_sk, sign_transaction,
+};
+
+const INITIAL_BALANCE: u64 = 1000;
+const INITIAL_NONCE: u64 = 0;
+const TRANSFER_AMOUNT: u64 = 67;
+
+pub fn eth_erc20_benchmark(c: &mut Criterion) {
+    let mut runner = deploy_runner();
+    let mut rng = rand::rng();
+    let source_account = random_sk(&mut rng);
+    runner.create_address(
+        address_from_secret_key(&source_account),
+        crate::prelude::Wei::new_u64(INITIAL_BALANCE),
+        INITIAL_NONCE.into(),
+    );
+    let calling_account_id = "some-account.near";
+
+    // deploy the erc20 contract
+    let constructor = ERC20Constructor::load();
+    let contract = ERC20(runner.deploy_contract(
+        &source_account,
+        |c| c.deploy("Benchmarker", "BENCH", INITIAL_NONCE.into()),
+        constructor,
+    ));
+
+    // create the transaction for minting
+    let tx = contract.mint(
+        address_from_secret_key(&source_account),
+        INITIAL_BALANCE.into(),
+        U256::from(INITIAL_NONCE + 1),
+    );
+    let signed_tx = sign_transaction(tx, Some(runner.chain_id), &source_account);
+    let mint_tx_bytes = rlp::encode(&signed_tx).to_vec();
+
+    // create the transaction for transfer
+    let dest_address = address_from_secret_key(&random_sk(&mut rng));
+    let tx = contract.transfer(
+        dest_address,
+        TRANSFER_AMOUNT.into(),
+        U256::from(INITIAL_NONCE + 2),
+    );
+    let signed_tx = sign_transaction(tx, Some(runner.chain_id), &source_account);
+    let transfer_tx_bytes = rlp::encode(&signed_tx).to_vec();
+
+    let mut group = c.benchmark_group("erc20");
+    let mint_id = BenchmarkId::from_parameter("mint");
+    let transfer_id = BenchmarkId::from_parameter("transfer");
+
+    // measure mint wall-clock time
+    group.bench_function(mint_id, |b| {
+        b.iter_batched(
+            || (runner.one_shot(), calling_account_id, mint_tx_bytes.clone()),
+            |(r, c, i)| r.call(SUBMIT, c, i),
+            BatchSize::SmallInput,
+        );
+    });
+
+    // Measure mint gas usage; don't use `one_shot` because we want to keep this state change for
+    // the next benchmark where we transfer some of the minted tokens.
+    let output = runner
+        .call(SUBMIT, calling_account_id, mint_tx_bytes.clone())
+        .unwrap();
+    let gas = output.burnt_gas;
+    let eth_gas = parse_eth_gas(&output);
+    // TODO(#45): capture this in a file
+    println!("ETH_ERC20_MINT NEAR GAS: {gas:?}");
+    println!("ETH_ERC20_MINT ETH GAS: {eth_gas:?}");
+
+    // Measure transfer gas usage
+    let output = runner
+        .one_shot()
+        .call(SUBMIT, calling_account_id, transfer_tx_bytes.clone())
+        .unwrap();
+    let gas = output.burnt_gas;
+    let eth_gas = parse_eth_gas(&output);
+    // TODO(#45): capture this in a file
+    println!("ETH_ERC20_TRANSFER NEAR GAS: {gas:?}");
+    println!("ETH_ERC20_TRANSFER ETH GAS: {eth_gas:?}");
+
+    // measure transfer wall-clock time
+    group.bench_function(transfer_id, |b| {
+        b.iter_batched(
+            || {
+                (
+                    runner.one_shot(),
+                    calling_account_id,
+                    transfer_tx_bytes.clone(),
+                )
+            },
+            |(r, c, i)| r.call(SUBMIT, c, i),
+            BatchSize::SmallInput,
+        );
+    });
+
+    group.finish();
+}
